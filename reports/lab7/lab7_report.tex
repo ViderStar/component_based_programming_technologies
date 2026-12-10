@@ -1,0 +1,386 @@
+\documentclass[14pt,a4paper]{extarticle}
+\input{../preamble}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+\lstdefinestyle{csharp}{language=[Sharp]C, keywordstyle=\bfseries}
+
+\begin{document}
+
+\makelabtitle{7}{Совместное использование C\# и Python: перенос нейросети через ONNX, Python.NET}
+
+\tableofcontents
+
+\section{Цель работы}
+
+Изучить перенос модели машинного обучения из Python в C\#: экспорт нейросети PyTorch
+в формат ONNX и её выполнение в .NET библиотекой ONNX Runtime с теми же предобработкой
+и типами данных. Изучить кросс-энтропию как функцию потерь классификации. Освоить
+вызов кода Python из C\# (Python.NET, внешний процесс) и вызов кода C\# из Python
+(pythonnet).
+
+\section{Теоретические сведения}
+
+\subsection{Обучение в Python, выполнение в C\#}
+
+В промышленных системах модель обычно обучают в Python (PyTorch, TensorFlow/Keras), а
+выполняют в высокопроизводительной среде .NET. Посредником служит ONNX (Open Neural
+Network Exchange): модель сохраняется как граф вычислений --- операторы и веса --- в
+одном файле, не зависящем от фреймворка. Основные понятия приведены в
+таблице~\ref{tab:terms}.
+
+\begin{table}[H]
+\caption{Понятия переноса моделей и мостов Python--.NET}
+\label{tab:terms}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.33\textwidth}L}
+\toprule
+Понятие & Смысл \\
+\midrule
+opset & версия набора операторов ONNX; у экспортированной модели --- 20
+(\texttt{Gemm}, \texttt{Relu}) \\
+\texttt{torch.onnx.export} & прослеживает модель на примере входа и записывает граф;
+с torch 2.9 по умолчанию работает экспортёр на основе \texttt{torch.export} \\
+динамическая ось & размерность, известная только при выполнении (\texttt{batch\_size});
+задаётся \texttt{dynamic\_shapes} (в старом экспортёре --- \texttt{dynamic\_axes}) \\
+ONNX Runtime & движок выполнения графов ONNX: \texttt{onnxruntime} в Python,
+\texttt{Microsoft.ML.OnnxRuntime} в .NET \\
+\texttt{InferenceSession} & загружает и оптимизирует граф; тяжёлый объект, создаётся
+один раз \\
+\texttt{DenseTensor<float>} & тензор C\# над плоским массивом \texttt{float[]} с формой;
+соответствует \texttt{float32} NumPy \\
+Python.NET (pythonnet) & мост в обе стороны: интерпретатор CPython внутри .NET
+(\texttt{Python.Runtime}) и .NET внутри CPython (модуль \texttt{clr}) \\
+GIL & глобальная блокировка CPython; C\# захватывает её конструкцией
+\texttt{using (Py.GIL())} \\
+CoreCLR & среда выполнения .NET 5+; \texttt{pythonnet.load("coreclr")} запускает её в
+процессе Python \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Кросс-энтропия}
+
+Кросс-энтропия измеряет различие истинного распределения $y$ и предсказанного
+$\hat y$:
+\begin{equation}
+H(y, \hat y) = -\sum_{i=1}^{C} y_i \ln \hat y_i ,
+\end{equation}
+где $C$ --- число классов, $y_i = 1$ для правильного класса и $0$ для остальных,
+$\hat y_i$ --- вероятность класса $i$. Поскольку все слагаемые, кроме одного, равны нулю,
+$H = -\ln \hat y_k$ для правильного класса $k$. Вероятности получаются из выходов сети
+(логитов) $z_i$ функцией softmax: $\hat y_i = e^{z_i} / \sum_j e^{z_j}$.
+
+Логарифм нелинейно наказывает самоуверенные ошибки: уверенный правильный ответ
+($\hat y = 0{,}99$) даёт штраф $0{,}01$, сомнение ($0{,}7$) --- $0{,}36$, уверенная
+ошибка ($0{,}01$) --- $4{,}61$. Производная связки softmax и кросс-энтропии по логитам
+равна $\hat y - y$, поэтому градиенты не затухают и обучение устойчиво. В PyTorch эту
+связку реализует \texttt{nn.CrossEntropyLoss}, принимающий логиты.
+
+\subsection{Способы вызова Python из C\# и C\# из Python}
+
+\begin{table}[H]
+\caption{Сравнение мостов (измерено в работе)}
+\label{tab:bridges}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.27\textwidth}LL}
+\toprule
+Способ & Затраты & Изоляция и данные \\
+\midrule
+ONNX + OnnxRuntime & сессия 48~мс, строка 8~мкс & Python при выполнении не нужен;
+тензоры \\
+Python.NET в C\# & запуск CPython $\approx$100~мс один раз & один процесс, общий GIL;
+объекты Python \\
+\texttt{Process} & 34--73~мс на вызов & падение Python не роняет C\#; JSON в аргументе и
+stdout \\
+pythonnet в Python & запуск CoreCLR один раз & один процесс; объекты .NET \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Отличия от методических материалов}
+
+\begin{itemize}
+\item В torch 2.15 по умолчанию работает новый экспортёр: вместо устаревшего
+\texttt{dynamic\_axes} динамическая ось задаётся \texttt{dynamic\_shapes}; параметр
+\texttt{external\_data=False} оставляет веса в самом файле \texttt{.onnx}, иначе они
+сохраняются во второй файл рядом.
+\item Нюанс методички о предобработке выполнен: признаки стандартизуются
+(StandardScaler), среднее и масштаб сохраняются в \texttt{iris\_scaler.json}, и C\#
+применяет то же преобразование.
+\item Запись \texttt{obj.DoWork[int](5)} в pythonnet выбирает параметр обобщённого
+метода, а не перегрузку; перегрузка выбирается через
+\texttt{obj.DoWork.Overloads[Double](5)}.
+\item \texttt{clr\_loader} 0.3.1 ищет среды выполнения без учёта
+\texttt{dotnet\_root}, поэтому путь к SDK передаётся и в \texttt{DOTNET\_ROOT}.
+\item C\# форматирует числа по локали пользователя: при ru-RU \texttt{\$"\{2.5\}"} даёт
+<<2,5>>, что ломает обмен JSON; обе программы устанавливают культуру
+\texttt{InvariantCulture}.
+\item При запуске процесса аргументы передаются через \texttt{ArgumentList} без ручного
+экранирования кавычек JSON, а stderr читается параллельно с stdout: заполненный канал
+stderr остановил бы дочерний процесс.
+\item .NET SDK 10.0 скачивается в \texttt{tools/dotnet} с проверкой SHA-512.
+\end{itemize}
+
+\section{Реализация}
+
+\subsection{Структура программы}
+
+\listingcaption{Структура лабораторной работы}{lst:tree}
+\begin{Verbatim}[fontsize=\scriptsize, frame=single, samepage=true]
+lab7/iris.py                       IrisNet: обучение, скейлер, экспорт ONNX, кросс-энтропия
+lab7/csharp/IrisOnnxInference/     C#: модель через Microsoft.ML.OnnxRuntime
+lab7/csharp/PythonHost/            C# -> Python: Python.NET и Process
+lab7/python/script.py              сценарий, который C# запускает процессом
+lab7/csharp/MyCSharpLib/           библиотека классов Calculator для Python
+lab7/bridge.py                     Python -> C#: pythonnet, System и MyCSharpLib.dll
+lab7/dotnet.py                     поиск SDK, сборка, запуск программ C#
+lab7/cases.py, runner.py, gui.py   сценарии, консоль и окно wxPython
+\end{Verbatim}
+
+\subsection{Схема взаимодействия}
+
+\begin{Verbatim}[fontsize=\scriptsize, frame=single, samepage=true]
+обучение (Python)                          выполнение (C#)
+IrisNet (PyTorch) -- torch.onnx.export --> iris_model.onnx --> InferenceSession --> ArgMax
+StandardScaler    -- mean, scale -------> iris_scaler.json -> (x - mean) / scale
+
+C# -> Python   Python.NET: PythonEngine.Initialize(), Py.Import("numpy"), scope.Exec(code)
+               Process:    python script.py '{"numbers": [...]}' -> JSON в stdout
+Python -> C#   pythonnet:  load("coreclr"); clr.AddReference("MyCSharpLib"); Calculator(...)
+\end{Verbatim}
+
+\subsection{Обучение и экспорт модели}
+
+Сеть и цикл обучения повторяют методичку: слои 4~$\to$~16~$\to$~ReLU~$\to$~3, Adam с
+шагом 0,01, 150 эпох, \texttt{CrossEntropyLoss}, разбиение 80/20 с
+\texttt{random\_state=42}. Экспорт показан в листинге~\ref{lst:export}.
+
+\begin{lstlisting}[style=python, caption={Экспорт в ONNX (lab7/iris.py)}, label={lst:export}]
+model.eval()
+batch = torch.export.Dim("batch_size", min=1, max=4096)
+torch.onnx.export(
+    model,
+    (torch.randn(1, 4, dtype=torch.float32),),
+    str(MODEL_PATH),
+    input_names=["input"],        # the C# code looks the tensors up by these names
+    output_names=["output"],
+    dynamic_shapes={"x": {0: batch}},
+    dynamo=True,
+    external_data=False,          # weights inside iris_model.onnx
+)
+scaler.save()                     # mean and scale for C#
+\end{lstlisting}
+
+Проверка \texttt{onnx.checker} подтверждает граф
+\texttt{input[batch\_size, 4]} $\to$ \texttt{Gemm}, \texttt{Relu} $\to$
+\texttt{output[batch\_size, 3]}; размер файла 4,9~КиБ.
+
+\subsection{Выполнение модели в C\#}
+
+Класс \texttt{IrisModel} (листинг~\ref{lst:csharp}) создаёт сессию один раз, читает
+скейлер и выполняет предсказание для пакета цветков. Имена входа и выхода берутся из
+метаданных сессии. Файлы модели и скейлера копируются в каталог программы при сборке
+элементом \texttt{None} с \texttt{CopyToOutputDirectory} в \texttt{.csproj}, как в
+методичке.
+
+\begin{lstlisting}[style=csharp, caption={Предсказание (lab7/csharp/IrisOnnxInference/Program.cs)}, label={lst:csharp}]
+public float[][] Predict(float[][] flowers)
+{
+    int n = flowers.Length;
+    var data = new float[n * 4];
+    for (int i = 0; i < n; i++)
+        Scaler.Transform(flowers[i]).CopyTo(data, i * 4);
+    var inputTensor = new DenseTensor<float>(data, new[] { n, 4 });
+    var inputs = new List<NamedOnnxValue>
+        { NamedOnnxValue.CreateFromTensor(InputName, inputTensor) };
+    using IDisposableReadOnlyCollection<DisposableNamedOnnxValue> results =
+        _session.Run(inputs);
+    float[] flat = results.First(r => r.Name == OutputName)
+        .AsTensor<float>().ToArray();
+    return Enumerable.Range(0, n).Select(i => flat[(i * 3)..(i * 3 + 3)]).ToArray();
+}
+\end{lstlisting}
+
+Режим \texttt{-{}-batch} передаёт все 30 тестовых строк одним вызовом \texttt{Run},
+считает точность и кросс-энтропию и сравнивает время одной строки при повторном
+использовании сессии и при создании новой сессии на каждый вызов.
+
+\subsection{Вызов Python из C\#}
+
+Программа \texttt{PythonHost} (листинг~\ref{lst:embed}) встраивает интерпретатор
+Python 3.12 через Python.NET: путь к \texttt{libpython3.12.dylib} задаётся
+\texttt{Runtime.PythonDLL}, пакеты виртуального окружения и корень проекта ---
+переменной \texttt{PYTHONPATH}. Из C\# вызываются NumPy, произвольный код в области
+видимости и модуль проекта \texttt{lab7.iris}; исключение Python приходит как
+\texttt{PythonException}.
+
+\begin{lstlisting}[style=csharp, caption={Python.NET (lab7/csharp/PythonHost/Program.cs)}, label={lst:embed}]
+Runtime.PythonDLL = Environment.GetEnvironmentVariable("PYTHONNET_PYDLL");
+PythonEngine.Initialize();
+using (Py.GIL())
+{
+    dynamic np = Py.Import("numpy");
+    dynamic array = np.array(new float[] { 1.0f, 2.0f, 3.0f });
+    result["numpy_mean"] = (double)np.mean(array);
+    using (PyModule scope = Py.CreateScope())
+    {
+        scope.Exec("from lab7 import iris\n" +
+                   "probabilities = iris.softmax(iris.predict_logits(" +
+                   "[[6.7, 3.0, 5.2, 2.3]]))[0].tolist()\n" + ...);
+        result["iris_name"] = scope.Get<string>("name");
+    }
+}
+PythonEngine.Shutdown();
+\end{lstlisting}
+
+Второй способ --- запуск \texttt{python script.py} процессом: JSON передаётся
+аргументом, ответ читается из stdout; при некорректном JSON Python завершается с кодом 1,
+а C\# читает трассировку из stderr и продолжает работу.
+
+\subsection{Вызов C\# из Python}
+
+Модуль \texttt{lab7/bridge.py} (листинг~\ref{lst:clr}) запускает CoreCLR в процессе
+Python, импортирует стандартные классы \texttt{System.Math}, \texttt{DateTime},
+\texttt{List<string>} и класс \texttt{Calculator} собственной библиотеки
+\texttt{MyCSharpLib.dll}. Список Python передаётся в метод, ожидающий
+\texttt{double[]}; исключение .NET перехватывается в Python по своему типу.
+
+\begin{lstlisting}[style=python, caption={pythonnet (lab7/bridge.py)}, label={lst:clr}]
+os.environ["DOTNET_ROOT"] = root
+load("coreclr", dotnet_root=root)
+import clr
+sys.path.append(str(dll.parent))
+clr.AddReference("MyCSharpLib")
+from MyCSharpLib import Calculator
+from System import DivideByZeroException, Double
+
+calc = Calculator("Artem")
+calc.Add(15, 27)                                  # 42
+list(calc.MultiplyArray([1.5, 2.0, 3.5], 10.0))   # [15.0, 20.0, 35.0]
+calc.Describe.Overloads[Double](7)                # "double 7"
+\end{lstlisting}
+
+\section{Результаты работы программы}
+
+На рисунке~\ref{fig:window} показано окно после выполнения всех сценариев (11 из 11):
+цветок с параметрами 6,4; 3,2; 4,5; 1,5~см классифицирован как Iris Versicolor
+(99,5\,\%) одинаково в Python и C\#, наибольшее расхождение логитов
+$2\cdot10^{-8}$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{../screenshots/lab7.png}
+\caption{Окно лабораторной работы: модель в Python и C\#, список проверок}
+\label{fig:window}
+\end{figure}
+
+На рисунке~\ref{fig:bridge} --- вкладка вызовов: C\# встраивает Python через Python.NET
+и запускает его отдельным процессом.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{../screenshots/lab7_bridge.png}
+\caption{Вызов Python из C\#}
+\label{fig:bridge}
+\end{figure}
+
+Команда \texttt{python main.py -{}-lab 7} выполняет сценарии без окна; вывод приведён в
+листинге~\ref{lst:cli}, содержание проверок --- в таблице~\ref{tab:results}.
+
+\lstinputlisting[style=plain, breaklines=true, caption={Вывод программы}, label={lst:cli}]{listings/cli_output.txt}
+
+\begin{table}[H]
+\caption{Проверяемые сценарии}
+\label{tab:results}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.3\textwidth}L}
+\toprule
+Сценарий & Что проверяется \\
+\midrule
+.NET SDK + build & SDK найден, три проекта C\# собраны \\
+train + export ONNX & точность на тесте не ниже 90\,\%, потери снизились не менее
+чем в 5 раз \\
+ONNX graph & имена входа и выхода, динамическая ось \texttt{batch\_size};
+onnxruntime совпадает с PyTorch до $10^{-4}$ \\
+C\#: handout flower & цветок методички 5,1; 3,5; 1,4; 0,2 --- Iris Setosa, цветок
+6,7; 3,0; 5,2; 2,3 --- Iris Virginica \\
+C\# = Python on test rows & 30 строк одним \texttt{Run}; логиты C\# совпадают с
+onnxruntime Python до $10^{-5}$ \\
+cross-entropy & потери вручную, \texttt{nn.CrossEntropyLoss} и в C\# совпадают;
+градиент равен $\hat y - y$ \\
+session reuse & новая сессия на вызов не менее чем в 5 раз медленнее повторного
+использования (измерено: в 80 раз) \\
+C\# $\to$ Python.NET & NumPy, область видимости, \texttt{lab7.iris}, исключение Python
+в процессе .NET \\
+C\# $\to$ Python process & сумма 60 из \texttt{script.py}; ошибка Python даёт
+ненулевой код и текст в stderr \\
+Python $\to$ .NET System & \texttt{Math.Sqrt(144) = 12}, \texttt{List<string>} из двух
+элементов, тот же процесс \\
+Python $\to$ MyCSharpLib & \texttt{Add}, \texttt{MultiplyArray}, перегрузки,
+\texttt{DivideByZeroException} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Автоматические тесты (\texttt{python -m unittest tests.test\_labs}) повторяют эти
+проверки; все тесты проходят.
+
+\section{Ответы на контрольные вопросы}
+
+\textbf{1. Зачем обучать модель в Python, а выполнять в C\#?} PyTorch и Keras удобны для
+проектирования и обучения, а сервисам .NET нужна быстрая среда выполнения без Python.
+Формат ONNX связывает эти этапы.
+
+\textbf{2. Что должно совпадать при экспорте и в коде C\#?} Имена входа и выхода, тип
+\texttt{float32} и \texttt{DenseTensor<float>}, форма тензора и вся предобработка
+данных (параметры скейлера).
+
+\textbf{3. Что даёт динамическая ось?} Граф, экспортированный на примере размером
+$1\times4$, принимает пакет любого размера $N\times4$, и много строк обрабатываются
+одним вызовом \texttt{Run}.
+
+\textbf{4. Что такое кросс-энтропия и почему её используют вместе с softmax?} Это
+минус логарифм вероятности правильного класса: малый штраф за уверенный правильный
+ответ и большой за уверенную ошибку. С softmax её градиент равен $\hat y - y$, что
+делает обучение быстрым и устойчивым.
+
+\textbf{5. Как вызвать Python из C\# и C\# из Python?} Из C\# --- через Python.NET
+(\texttt{PythonEngine.Initialize}, \texttt{Py.GIL}, \texttt{Py.Import}) или запуском
+процесса с обменом JSON. Из Python --- через pythonnet (\texttt{load("coreclr")},
+\texttt{clr.AddReference}, импорт пространства имён).
+
+\sectioncenter{Заключение}
+
+В ходе лабораторной работы нейросеть, обученная в PyTorch, перенесена в C\# через
+формат ONNX и выполнена библиотекой ONNX Runtime; изучены кросс-энтропия, вызов Python
+из C\# и вызов C\# из Python. На тестовых данных C\# выдаёт те же логиты, что
+onnxruntime в Python, и отличается от PyTorch на $10^{-6}$; точность на тесте 100\,\%.
+
+Практический вывод: файл ONNX переносит граф и веса, но не предобработку, имена тензоров
+и типы --- их приходится воспроизводить вручную, поэтому параметры скейлера сохраняются
+рядом с моделью. Создание сессии в 80 раз дороже предсказания одной строки, поэтому
+сессия создаётся один раз. Для кода, который не является моделью, есть два моста:
+Python.NET (один процесс, быстрые вызовы, общий GIL и общие падения) и отдельный
+процесс (34--73~мс на вызов, зато полная изоляция).
+
+\sectioncenter{Список использованных источников}
+
+\begin{enumerate}
+\item Герман, О.~В. C\# с Python: лекция по дисциплине <<Технологии компонентного
+программирования>> / О.~В.~Герман. --- Минск: БГУИР, 2026.
+\item torch.onnx --- PyTorch documentation [Электронный ресурс]. --- Режим доступа:
+\url{https://docs.pytorch.org/docs/stable/onnx.html}.
+\item ONNX Runtime: C\# API [Электронный ресурс]. --- Режим доступа:
+\url{https://onnxruntime.ai/docs/get-started/with-csharp.html}.
+\item Python.NET documentation [Электронный ресурс]. --- Режим доступа:
+\url{https://pythonnet.github.io/pythonnet/}.
+\item Open Neural Network Exchange (ONNX) [Электронный ресурс]. --- Режим доступа:
+\url{https://onnx.ai/}.
+\item torch.nn.CrossEntropyLoss [Электронный ресурс]. --- Режим доступа:
+\url{https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html}.
+\end{enumerate}
+
+\end{document}

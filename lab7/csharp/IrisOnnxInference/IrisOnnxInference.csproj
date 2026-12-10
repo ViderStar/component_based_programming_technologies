@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- the model and the scaler come from `python -m lab7.iris` -->
+    <ModelDir>$(MSBuildThisFileDirectory)../../../artifacts/lab7/</ModelDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.32.0" />
+  </ItemGroup>
+
+  <!-- the handout's step: copy iris_model.onnx next to the program on every build -->
+  <ItemGroup Condition="Exists('$(ModelDir)iris_model.onnx')">
+    <None Include="$(ModelDir)iris_model.onnx;$(ModelDir)iris_scaler.json" Link="%(Filename)%(Extension)">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </None>
+  </ItemGroup>
+
+</Project>

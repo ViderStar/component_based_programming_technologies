@@ -27,6 +27,7 @@ from lab5 import runtime as tomcat_runtime
 from lab6 import cases as lab6_cases
 from lab6 import server as lab6_server
 from lab6 import voice as lab6_voice
+from lab7 import dotnet as lab7_dotnet
 from lab1.extras.rpc.rpc_client import call
 from lab1.extras.rpc.rpc_server import RpcServer
 from lab1.extras.reflection.bridge_server import MethodBridge, send_request
@@ -320,6 +321,44 @@ class Lab6VoiceServerTests(unittest.TestCase):
         self.assertIn("unseen phrasing", lab6_cases.classifier_accuracy())
         self.assertIn("intents by their first phrasing", lab6_cases.ask_by_text())
         self.assertIn("music", lab6_cases.voice_dialog())
+
+
+class Lab7CrossEntropyTests(unittest.TestCase):
+    def test_cross_entropy_by_hand(self) -> None:
+        import math
+
+        import numpy as np
+
+        from lab7 import iris
+
+        logits = np.array([[2.0, 1.0, 0.1], [0.5, 2.5, 0.3]])
+        p = iris.softmax(logits)
+        self.assertTrue(np.allclose(p.sum(axis=1), 1.0))
+        expected = -(math.log(p[0, 0]) + math.log(p[1, 1])) / 2
+        self.assertAlmostEqual(iris.cross_entropy(logits, np.array([0, 1])), expected)
+        self.assertAlmostEqual(iris.cross_entropy(np.array([[0.0, 0.0, 0.0]]), np.array([2])), math.log(3))
+
+
+@unittest.skipUnless(lab7_dotnet.available(), "the .NET SDK is missing (python scripts/fetch_runtimes.py)")
+class Lab7PythonCSharpTests(unittest.TestCase):
+    def test_onnx_in_csharp(self) -> None:
+        from lab7 import cases
+
+        self.assertIn("Gemm/Relu", cases.onnx_graph())
+        self.assertIn("Iris Setosa", cases.csharp_sample())
+        self.assertIn("accuracy 100%", cases.csharp_matches_python())
+
+    def test_csharp_calls_python(self) -> None:
+        from lab7 import cases
+
+        self.assertIn("NumPy mean 2.0", cases.csharp_embeds_python())
+        self.assertIn("sum 60", cases.csharp_starts_python())
+
+    def test_python_calls_csharp(self) -> None:
+        from lab7 import cases
+
+        self.assertIn("Math.Sqrt(144) = 12", cases.python_uses_dotnet())
+        self.assertIn("Add(15, 27) = 42", cases.python_uses_own_dll())
 
 
 class LabCasesTests(unittest.TestCase):
