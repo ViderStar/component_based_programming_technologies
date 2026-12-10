@@ -1,0 +1,370 @@
+\documentclass[14pt,a4paper]{extarticle}
+\input{../preamble}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+\makelabtitle{10}{Интерфейсы и адаптеры с использованием zope.interface}
+
+\tableofcontents
+
+\section{Цель работы}
+
+Научиться описывать контракт с помощью \texttt{Interface}, объявлять, что класс его
+предоставляет, декоратором \texttt{@implementer}, проверять объявление функциями
+\texttt{verifyClass} и \texttt{verifyObject}, оборачивать устаревший класс адаптером и
+регистрировать адаптер в реестре компонентов \texttt{Components} с получением по
+интерфейсу.
+
+\section{Теоретические сведения}
+
+\subsection{Контракт, компонент, адаптер, реестр}
+
+Компонентный подход строит систему из частей, которые взаимодействуют через контракты, а
+не через знание устройства друг друга. Интерфейс описывает контракт, компонент его
+реализует, адаптер преобразует один объект в другой, подходящий для требуемого интерфейса,
+реестр помогает находить адаптеры и компоненты. Пакет \texttt{zope.interface} входит в
+экосистему Zope, но применяется отдельно: веб"=сервер и ZODB для него не нужны.
+Основные понятия приведены в таблице~\ref{tab:terms}.
+
+\begin{table}[H]
+\caption{Понятия zope.interface}
+\label{tab:terms}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.33\textwidth}L}
+\toprule
+Понятие & Смысл \\
+\midrule
+интерфейс & \texttt{class INotifier(Interface)}: методы с сигнатурами и
+\texttt{Attribute}, без поведения; имя по соглашению начинается с \texttt{I}; не
+абстрактный базовый класс \\
+\texttt{@implementer(I)} & объявление: класс заявляет, что выполняет \texttt{I};
+методов не создаёт и ничего не проверяет \\
+\texttt{I.providedBy(obj)} & истина, если объект (или его класс) объявил \texttt{I}
+прямо или через расширяющий интерфейс; объект с нужными методами без объявления даёт
+ложь \\
+\texttt{implementedBy(cls)} & что объявлено для экземпляров класса \\
+\texttt{Attribute("текст")} & объявляет ожидаемый атрибут; текст --- описание,
+атрибут и его тип не проверяются \\
+\texttt{verifyClass}, \texttt{verifyObject} & структурная проверка: наличие членов,
+совместимость сигнатур, объявление (\texttt{tentative=True} его не требует); смысл
+методов не проверяется \\
+адаптер & объект"=обёртка, предоставляющий нужный клиенту интерфейс; исходный класс не
+изменяется \\
+\texttt{Components} & локальный реестр адаптеров, утилит и подписчиков;
+независимые экземпляры друг друга не видят \\
+\texttt{registerAdapter} & правило <<для объекта, предоставляющего
+\texttt{required}, фабрика строит объект, предоставляющий \texttt{provided}>>;
+в \texttt{required} можно указать и класс \\
+\texttt{getAdapter} / \texttt{queryAdapter} & адаптер или \texttt{ComponentLookupError} /
+адаптер или \texttt{None} \\
+\texttt{I(obj, None)} & вызов интерфейса: вернуть сам объект, если он предоставляет
+\texttt{I}, иначе спросить \texttt{adapter\_hooks} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Виды адаптеров}
+
+\begin{table}[H]
+\caption{Виды адаптеров (лекция), реализованные в \texttt{lab10/lecture.py}}
+\label{tab:kinds}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.2\textwidth}LL}
+\toprule
+Вид & Регистрация & Получение \\
+\midrule
+простой & \texttt{registerAdapter(F, required=(IUser,), provided=IGreeting)} &
+\texttt{getAdapter(user, IGreeting)} \\
+именованный & то же с \texttt{name="formal"} &
+\texttt{getAdapter(user, IGreeting, name="formal")} \\
+мульти"=адаптер & \texttt{required=(IUser, IChannel)} &
+\texttt{getMultiAdapter((user, channel), IGreeting)} \\
+подписчик & \texttt{registerSubscriptionAdapter(F, (IUser,), IValidator)} &
+\texttt{subscribers((user,), IValidator)}: все адаптеры списком \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Что интерфейс гарантирует и чего не гарантирует}
+
+\begin{itemize}
+\item \texttt{@implementer} --- обещание: класс \texttt{BrokenUser}, объявленный и
+пустой, даёт \texttt{providedBy} $=$ \texttt{True} и не проходит \texttt{verifyObject}.
+\item \texttt{verifyObject} требует и объявления: объект \texttt{DuckUser} с теми же
+членами даёт \texttt{DoesNotImplement}, если не указать \texttt{tentative=True}.
+\item Проверки не выполняют методы: \texttt{save()}, теряющий данные, их пройдёт;
+поведение проверяют обычные тесты.
+\item Клиентский код зависит от контракта: \texttt{send\_notification} принимает любой
+\texttt{INotifier} и отклоняет сам \texttt{LegacySMS}.
+\end{itemize}
+
+\subsection{Отличия от методических материалов}
+
+\begin{itemize}
+\item Установлен только \texttt{zope.interface} 8.7. Части лекции с
+\texttt{zope.component} выполнены без него: вместо \texttt{@adapter} --- параметр
+\texttt{required} метода \texttt{registerAdapter}, вместо
+\texttt{getGlobalSiteManager()} --- локальный \texttt{Components()}, а вызов
+\texttt{IUser(obj, None)} работает после добавления поиска реестра
+(\texttt{components.adapters.adapter\_hook}) в \texttt{adapter\_hooks}; так
+\texttt{zope.component} подключает свой глобальный реестр.
+\item \texttt{ExternalBot} не предоставляет интерфейсов, поэтому правило для него
+записано как \texttt{required=(ExternalBot,)}: метод принимает класс и применяет правило к
+его экземплярам.
+\item Строка <<Проверка адаптера>> --- это \texttt{verifyObject(INotifier, adapter)} для
+адаптера из реестра; \texttt{verifyClass(INotifier, LegacySMSAdapter)} проверяется
+в сценариях.
+\item Если у класса не хватает нескольких членов, \texttt{verifyObject} поднимает
+\texttt{MultipleInvalid}, а не \texttt{BrokenImplementation}; последнее получается при
+одном недостающем методе, как в примере методички.
+\end{itemize}
+
+\section{Ход работы}
+
+\subsection{Структура программы}
+
+\listingcaption{Структура лабораторной работы}{lst:tree}
+\begin{Verbatim}[fontsize=\scriptsize, frame=single, samepage=true]
+lab10/lab_notifications.py   задание: INotifier, LegacySMS, адаптер, реестр + доп. задания
+lab10/users.py               расширенный пример zope5.py, BotToUserAdapter
+lab10/lecture.py             примеры лекции: zope1, zope3, zope4, виды адаптеров, объявления
+lab10/cases.py, runner.py    14 сценариев, консольный запуск
+lab10/gui.py                 окно wxPython: отправка через реестр, таблица адаптеров
+tests/test_lab10.py          12 тестов
+\end{Verbatim}
+
+\subsection{Задание: адаптер старого SMS-сервиса}
+
+Приложению нужен единый интерфейс \texttt{INotifier.send(recipient, message)}, а у старого
+класса \texttt{LegacySMS} метод называется \texttt{deliver(phone, text)}. Адаптер
+(листинг~\ref{lst:adapter}) принимает \texttt{LegacySMS}, предоставляет \texttt{INotifier}
+и перенаправляет \texttt{send} в \texttt{deliver}.
+
+\begin{lstlisting}[style=python, caption={Адаптер и реестр (lab10/lab\_notifications.py)}, label={lst:adapter}]
+@implementer(INotifier)
+class LegacySMSAdapter:
+    def __init__(self, sms):
+        self.sms = sms
+
+    def send(self, recipient, message):
+        self.sms.deliver(recipient, message)
+
+
+def main():
+    components = Components()
+    components.registerAdapter(LegacySMSAdapter,
+                               required=(ILegacySMS,), provided=INotifier)
+
+    sms_service = LegacySMS()
+    print("Проверка LegacySMS:", verifyClass(ILegacySMS, LegacySMS))
+    print("Проверка объекта:", verifyObject(ILegacySMS, sms_service))
+
+    notifier = components.getAdapter(sms_service, INotifier)
+    print("Проверка адаптера:", verifyObject(INotifier, notifier))
+
+    send_notification(notifier, "+7-900-123-45-67", "Привет!")
+\end{lstlisting}
+
+Функция \texttt{send\_notification} из методички не менялась: она проверяет
+\texttt{INotifier.providedBy(notifier)} и вызывает \texttt{send}.
+
+\subsection{Дополнительные задания}
+
+\texttt{EmailNotifier} предоставляет \texttt{INotifier} напрямую и передаётся в ту же
+\texttt{send\_notification}. Для второго старого API \texttt{send\_text(number, body)}
+написан свой адаптер, зарегистрированный в том же реестре (листинг~\ref{lst:extra}).
+Запрос адаптера для объекта, который не предоставляет нужного интерфейса, даёт
+\texttt{ComponentLookupError} у \texttt{getAdapter} и \texttt{None} у
+\texttt{queryAdapter}.
+
+\begin{lstlisting}[style=python, caption={Второй старый API и отсутствующий адаптер}, label={lst:extra}]
+@implementer(INotifier)
+class EmailNotifier:
+    def send(self, recipient, message):
+        print(f"Email для {recipient}: {message}")
+
+
+@implementer(INotifier)
+class LegacyMessengerAdapter:
+    def __init__(self, messenger):
+        self.messenger = messenger
+
+    def send(self, recipient, message):
+        self.messenger.send_text(recipient, message)
+
+
+components.registerAdapter(LegacyMessengerAdapter,
+                           required=(ILegacyMessenger,), provided=INotifier)
+
+components.getAdapter(object(), INotifier)    # ComponentLookupError
+components.queryAdapter(object(), INotifier)  # None
+\end{lstlisting}
+
+\subsection{Расширенный пример и масштабируемость}
+
+Модуль \texttt{lab10/users.py} воспроизводит \texttt{zope5.py}: интерфейсы \texttt{IUser},
+\texttt{ILegacyUser}, \texttt{IGreeter}, два адаптера из \texttt{ILegacyUser} в \texttt{IUser}
+и \texttt{IGreeter}, функцию \texttt{print\_user}, которая печатает \texttt{IUser}
+напрямую или после \texttt{queryAdapter}. Пункт методички о масштабируемости выполнен
+(листинг~\ref{lst:bot}): чтобы научить систему печатать \texttt{ExternalBot}, достаточно
+класса адаптера и одной строки регистрации; \texttt{print\_user} и \texttt{ExternalBot}
+не меняются.
+
+\begin{lstlisting}[style=python, caption={Масштабируемость (lab10/users.py)}, label={lst:bot}]
+@implementer(IUser)
+class BotToUserAdapter:
+    def __init__(self, bot):
+        self.bot = bot
+
+    @property
+    def name(self):
+        return self.bot.bot_id
+
+    def get_display_name(self):
+        return f"Бот {self.bot.bot_id}"
+
+
+registry.registerAdapter(BotToUserAdapter, required=(ExternalBot,), provided=IUser)
+# print_user(bot, registry) -> [Вывод профиля]: Бот bot-42
+\end{lstlisting}
+
+\subsection{Примеры лекции}
+
+Модуль \texttt{lab10/lecture.py} содержит \texttt{ConsoleNotifier} (\texttt{zope1.py}),
+замену хранилища через \texttt{IStorage}, \texttt{BrokenUser} и объект с нужными членами без
+объявления, автоматическую адаптацию \texttt{IUser(obj, None)} (\texttt{zope3.py}),
+реестр с \texttt{getAdapter} и \texttt{queryAdapter} (\texttt{zope4.py}), расширение
+интерфейса (\texttt{IAdmin(IUser)}), \texttt{providedBy}, \texttt{implementedBy},
+\texttt{alsoProvides} и виды адаптеров из таблицы~\ref{tab:kinds}.
+
+\section{Результаты работы программы}
+
+Команда \texttt{python -m lab10.lab\_notifications} печатает четыре строки, ожидаемые в
+методичке (листинг~\ref{lst:lab}); сценарий \texttt{lab\_output} сравнивает вывод с ними
+посимвольно.
+
+\listingcaption{Вывод lab\_notifications.py}{lst:lab}
+\VerbatimInput[fontsize=\scriptsize, frame=single]{listings/lab_notifications_output.txt}
+
+На рисунке~\ref{fig:window} показано окно после выполнения всех сценариев (14 из 14).
+Через реестр отправлены сообщения четырьмя объектами: \texttt{LegacySMS} и
+\texttt{LegacyMessenger} получили адаптеры, \texttt{EmailNotifier} использован без
+адаптера, для \texttt{object()} \texttt{getAdapter} поднял \texttt{ComponentLookupError}
+и ничего не отправлено. В таблице видны два правила реестра.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{../screenshots/lab10.png}
+\caption{Окно лабораторной работы: отправка через реестр, таблица адаптеров, сценарии}
+\label{fig:window}
+\end{figure}
+
+Команда \texttt{python main.py -{}-lab 10} выполняет сценарии без окна; вывод приведён в
+листинге~\ref{lst:cli}, содержание проверок --- в таблице~\ref{tab:results}.
+
+\lstinputlisting[style=plain, breaklines=true, caption={Вывод программы}, label={lst:cli}]{listings/cli_output.txt}
+
+\begin{table}[H]
+\caption{Проверяемые сценарии}
+\label{tab:results}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.3\textwidth}L}
+\toprule
+Сценарий & Что проверяется \\
+\midrule
+contract + component & вывод \texttt{zope1.py}; \texttt{IStorage} заменяем,
+\texttt{save\_profile} отклоняет \texttt{dict} \\
+declared $\ne$ checked & \texttt{BrokenUser}: \texttt{providedBy} истинно,
+\texttt{verifyObject} падает; неверная сигнатура; объект без объявления \\
+providedBy, implementedBy & объявления класса и экземпляра, расширение интерфейса,
+\texttt{alsoProvides}, \texttt{Attribute} не создаёт атрибут \\
+lab output & четыре строки методички совпадают посимвольно; адаптер оборачивает тот
+же объект \\
+why an adapter & \texttt{send\_notification(LegacySMS())} даёт \texttt{TypeError} \\
+EmailNotifier & строка <<Email для student@example.com: Привет!>> через неизменённую
+функцию \\
+second legacy API & два правила в одном реестре; SMS, мессенджер и e-mail через одну
+функцию \\
+missing adapter & \texttt{ComponentLookupError}, \texttt{None}, значение по
+умолчанию \\
+registry is data & \texttt{registerAdapter}/\texttt{unregisterAdapter}; реестры
+независимы \\
+IUser(obj, None) & вывод \texttt{zope3.py}; поиск реестра добавляется и снимается из
+\texttt{adapter\_hooks} \\
+registry + greeter & вывод \texttt{zope4.py} \\
+adapter kinds & именованный, мульти"=адаптер, подписчики \\
+zope5 transcript & весь протокол \texttt{zope5.py} из методички совпадает \\
+scalability: bot & \texttt{print\_user(bot)}: \texttt{TypeError} до регистрации и
+<<Бот bot-42>> после одной строки \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Автоматические тесты (\texttt{python -m unittest tests.test\_lab10}) повторяют эти
+проверки; все 12 тестов проходят.
+
+\section{Ответы на контрольные вопросы}
+
+\textbf{1. Чем интерфейс отличается от класса реализации?} Интерфейс описывает, что
+объект умеет (методы с сигнатурами, атрибуты), и не имеет поведения; поведение даёт
+класс. Интерфейс не базовый класс: класс объявляет его декоратором
+\texttt{@implementer}; один класс может предоставлять несколько интерфейсов, один
+интерфейс --- многие классы.
+
+\textbf{2. Что сообщает программе декоратор @implementer?} Что класс заявляет о
+предоставлении интерфейса: \texttt{I.providedBy(obj)} становится истинным, и реестр может
+подобрать объект. Методов декоратор не создаёт и ничего не проверяет:
+\texttt{BrokenUser} объявлен и пуст.
+
+\textbf{3. Зачем в этой работе нужен адаптер?} У \texttt{LegacySMS} метод
+\texttt{deliver(phone, text)}, а приложение работает с \texttt{INotifier.send(recipient,
+message)}. Адаптер предоставляет \texttt{INotifier} и перенаправляет \texttt{send} в
+\texttt{deliver}; старый класс не изменяется, а реестр находит адаптер по интерфейсу.
+
+\textbf{4. Почему send\_notification зависит от INotifier, а не от LegacySMS?} Тогда
+подходит любой поставщик (\texttt{EmailNotifier}, адаптеры SMS"= и \texttt{send\_text}"=сервисов,
+тестовая заглушка) без изменения функции: она зависит от контракта, а не от класса.
+Сам \texttt{LegacySMS} она отклоняет с \texttt{TypeError}.
+
+\textbf{5. Что проверяют verifyClass и verifyObject? Что они не могут гарантировать?}
+Структуру: объявление, наличие каждого метода и атрибута, совместимость сигнатур
+(\texttt{verifyClass} --- для класса, \texttt{verifyObject} --- для экземпляра, включая
+его атрибуты). Они не выполняют код: что \texttt{send} действительно отправляет, типы
+атрибутов и бизнес"=смысл проверяются обычными тестами.
+
+\sectioncenter{Выводы}
+
+Интерфейс отделяет то, что нужно клиенту, от того, чем является класс: \texttt{send\_notification}
+принимает любой \texttt{INotifier} и отклоняет \texttt{LegacySMS}, поэтому старый класс не
+правится, а оборачивается адаптером. Реестр делает выбор обёртки данными: правило
+\texttt{ILegacySMS} $\to$ \texttt{INotifier} добавляется и снимается во время работы, два
+\texttt{Components()} независимы, а новый старый API (\texttt{send\_text},
+\texttt{ExternalBot}) стоит одного класса адаптера и одной строки \texttt{registerAdapter}
+без изменения клиентского кода.
+
+\texttt{@implementer} лишь объявляет: \texttt{BrokenUser} проходит \texttt{providedBy} и
+не проходит \texttt{verifyObject}; а то, что проходит \texttt{verifyObject}, всё ещё
+может вести себя неверно --- это должны ловить тесты. Для небольшой программы достаточно
+\texttt{zope.interface}; \texttt{zope.component} добавляет глобальный реестр и вызов
+\texttt{IUser(obj)}, который здесь воспроизведён поиском локального \texttt{Components}.
+
+\sectioncenter{Список использованных источников}
+
+\begin{enumerate}
+\item Герман, О.~В. Компонентное программирование в Python на основе zope.interface:
+лекция и лабораторная работа по дисциплине <<Технологии компонентного
+программирования>> / О.~В.~Герман. --- Минск: БГУИР, 2026.
+\item zope.interface documentation [Электронный ресурс]. --- Режим доступа:
+\url{https://zopeinterface.readthedocs.io/}.
+\item zope.interface.registry.Components [Электронный ресурс]. --- Режим доступа:
+\url{https://zopeinterface.readthedocs.io/en/latest/api/components.html}.
+\item Gamma, E. Design Patterns: Elements of Reusable Object-Oriented Software.
+Adapter / E.~Gamma [et al.]. --- Addison-Wesley, 1994.
+\end{enumerate}
+
+\end{document}

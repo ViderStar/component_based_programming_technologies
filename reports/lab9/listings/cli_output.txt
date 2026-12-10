@@ -1,0 +1,11 @@
+built -> Cython 3.3.2, Apple clang version 21.0.0 (clang-2100.4.1.1); built cython_addition 83 KiB, cython_addition_typed 84 KiB, integrate_cy 108 KiB, heat_cy 232 KiB
+addition_untyped -> addition(2, 3) = 5, (1.5, 2.5) = 4.0, ('a', 'b') = 'ab', ([1], [2]) = [1, 2], 2**40 + 1 = 1099511627777; None + 1 -> TypeError; all as in Python
+addition_typed -> int: (2, 3) = 5, (1.5, 2.5) = 3, (2**31 − 1, 1) = -2147483648, 2**31 -> OverflowError, ('a', 'b') -> TypeError; double: (1.5, 2.5) = 4.0, (0.1, 0.2) = 0.30000000000000004
+addition_speed -> 1,000,000 calls from a Python loop, ns per call (loop alone 6): Python 23, Cython untyped 20, Cython int 21; the loop inside Cython (total, 10,000,000 calls): 0.62 ns
+integrate_values -> integrate_f(0.0, 2.0, 1,000,000) = 0.666665 in all five versions (max spread 0.0e+00); exact 2/3 = 0.666667, error -2.0e-06 = −2/N
+integrate_speed -> N = 1,000,000: Python 51.9 ms (x1); Cython, no types 45.9 ms (x1); Cython, typed loop, def f 38.7 ms (x1); Cython, cdef f 529 µs (x98); Cython, cpdef f 529 µs (x98); cpdef at N = 100,000,000: 53.1 ms
+cdef_vs_cpdef -> module.f_cdef -> AttributeError: module 'lab9.integrate_cy' has no attribute 'f_cdef'; f_cpdef(1.5) = 0.75 from Python at 20 ns (def f 39, Python f 43); inside a Cython loop cdef 0.53 ns, cpdef 0.53 ns per point
+heat_profile -> 20 steps, 0.45 s: evolve 0.45 s = 99.3% in 20 calls (23 ms each); reading bottle.dat 0.4%, rendering the picture 0.3%
+heat_speed -> 200x200 grid, 200 steps: Python loops 4776.0 ms, Cython 4.2 ms, Cython, default directives 4.3 ms, NumPy slices 23.5 ms; Python/Cython x1148; max |Δ| Cython 1.3e-13, NumPy 0.0e+00; largest change of a cell 79.6
+heat_annotation -> artifacts/lab9/c/lab9/heat_cy.html (52 KiB): body of evolve scores 0, of evolve_checked 11
+pyximport_import -> import pyximport -> from lab9 import hello_pyx compiled and imported in 1.0 s: 'Hello, Easy Way!', binary artifacts/lab9/pyximport/lib.macosx-11.0-arm64-cpython-312/lab9/hello_pyx.cpython-312-darwin.so

@@ -1,4 +1,4 @@
-"""Launcher: six labs plus the Lab 1 extras, no walls of text."""
+"""Launcher: ten labs plus the Lab 1 extras, no walls of text."""
 
 from __future__ import annotations
 
@@ -14,6 +14,10 @@ LABS = [
     ("Lab 4  Jython", "lab4"),
     ("Lab 5  JSP", "lab5"),
     ("Lab 6  Voice server", "lab6"),
+    ("Lab 7  Python ⇄ C#", "lab7"),
+    ("Lab 8  Components", "lab8"),
+    ("Lab 9  Cython", "lab9"),
+    ("Lab 10  zope.interface", "lab10"),
 ]
 EXTRAS = [
     ("XML-RPC", "rpc"),
@@ -24,14 +28,14 @@ EXTRAS = [
 
 class LauncherFrame(wx.Frame):
     def __init__(self) -> None:
-        super().__init__(None, title=COURSE, size=(760, 420))
+        super().__init__(None, title=COURSE, size=(900, 500))
         apply_window_icon(self)
         root = wx.Panel(self)
         root.SetBackgroundColour(PAGE_BG)
         layout = wx.BoxSizer(wx.VERTICAL)
         layout.Add(make_header(root, COURSE), 0, wx.EXPAND)
 
-        grid = wx.GridSizer(rows=2, cols=3, vgap=10, hgap=10)
+        grid = wx.GridSizer(rows=3, cols=4, vgap=10, hgap=10)
         for title, lab_id in LABS:
             btn = styled_button(root, title)
             btn.Bind(wx.EVT_BUTTON, lambda _e, lab=lab_id: self.open_lab(lab))
@@ -90,6 +94,22 @@ class LauncherFrame(wx.Frame):
             from lab6.gui import Lab6Frame
 
             Lab6Frame(self).Show()
+        elif lab_id == "lab7":
+            from lab7.gui import Lab7Frame
+
+            Lab7Frame(self).Show()
+        elif lab_id == "lab8":
+            from lab8.gui import Lab8Frame
+
+            Lab8Frame(self).Show()
+        elif lab_id == "lab9":
+            from lab9.gui import Lab9Frame
+
+            Lab9Frame(self).Show()
+        elif lab_id == "lab10":
+            from lab10.gui import Lab10Frame
+
+            Lab10Frame(self).Show()
         elif lab_id == "rpc":
             from lab1.extras.rpc.gui import RpcFrame
 

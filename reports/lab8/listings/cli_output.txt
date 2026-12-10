@@ -1,0 +1,13 @@
+components_discovered -> 1:excel, 2:browser, 3:media_player, 4:file_size, 5:notepad_hello, 6:empty_file, 7:current_dir, 8:notepad_title
+melody_wav -> 4.8 s, 22050 Hz, 105826 frames, 16-bit mono
+current_dir -> /Users/artyo/Projects/component_based_programming_technologies; after os.chdir the component reports the new directory
+file_size -> melody.wav: 211696 bytes = 44 + 105826 x 2
+empty_file -> created, 0 bytes; repeated call keeps it; a file with content is refused
+dry_runs -> excel -> osascript; browser -> webbrowser.open; media_player -> osascript; notepad_hello -> osascript; notepad_title -> osascript; nothing was started
+windows_branch -> excel: Dispatch(Excel.Application); media: wmplayer.exe /play; notepad: FindWindowW + FindWindowExW(Edit) + WM_SETTEXT; title: SetWindowTextW
+linux_branch -> libreoffice --calc, webbrowser, vlc/mpv/xdg-open, gedit, xdotool
+launch_excel -> Microsoft Excel, new workbook Book1; verified in the application, closed without saving
+launch_browser -> Safari opened https://example.com/; Safari is running, stopped again
+launch_media_player -> QuickTime Player is playing melody.wav; verified playing = true, closed
+launch_notepad_hello -> TextEdit window 31847: 'Hello World'; the document text read back is 'Hello World', closed without saving
+launch_notepad_title -> TextEdit window 31858 -> 'Lab 8 renamed window'; window title 'Lab 8 renamed window' (also in System Events), document name stays 'Untitled 3'; closed

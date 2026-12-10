@@ -1,0 +1,329 @@
+\documentclass[14pt,a4paper]{extarticle}
+\input{../preamble}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+\makelabtitle{8}{Компоненты Python, запускающие другие приложения}
+
+\tableofcontents
+
+\section{Цель работы}
+
+Создать восемь компонентов, каждый в отдельном модуле Python: запуск MS Excel, запуск
+веб-браузера, запуск медиаплеера с воспроизведением музыкального файла, определение
+размера файла, открытие окна Notepad со строкой Hello World, создание пустого
+текстового файла, вывод пути к текущему каталогу, изменение заголовка открытого окна
+Notepad. Придать компонентам единый интерфейс и загружать их динамически; проверить
+работу на доступной системе (macOS) и корректно написать ветку для Windows, на которую
+рассчитана методичка.
+
+\section{Теоретические сведения}
+
+\subsection{Компонент как модуль с интерфейсом}
+
+Компонент --- единица, которую находят и загружают по имени и вызывают через единый
+интерфейс. Здесь компонент --- модуль пакета \texttt{lab8/components} с объектом
+\texttt{COMPONENT}, потомком класса \texttt{Component}. Реестр перебирает модули
+пакета функцией \texttt{pkgutil.iter\_modules} и загружает их
+\texttt{importlib.import\_module}, поэтому новый компонент --- это новый файл без правки
+списка. Основные понятия приведены в таблице~\ref{tab:terms}.
+
+\begin{table}[H]
+\caption{Понятия лабораторной работы}
+\label{tab:terms}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.33\textwidth}L}
+\toprule
+Понятие & Смысл \\
+\midrule
+\texttt{Dispatch} (COM) & COM-автоматизация: запуск Excel (\texttt{"Excel.Application"}) и объект с
+позднее связанными свойствами (\texttt{Visible}) и методами (\texttt{Workbooks.Add}) \\
+\texttt{FindWindowW} & находит окно верхнего уровня по имени класса и заголовку, даёт
+\texttt{HWND}; 0, если окна нет \\
+\texttt{FindWindowExW} & находит дочернее окно (элемент управления) класса
+\texttt{Edit} \\
+\texttt{WM\_SETTEXT} & сообщение \texttt{SendMessageW}, заменяющее текст элемента \\
+\texttt{SetWindowTextW} & устанавливает заголовок окна \\
+\texttt{ctypes} & вызов функций DLL Windows без pywin32; типы аргументов
+(\texttt{wintypes.HWND}, \texttt{LPCWSTR}) объявляются, иначе 64-битный дескриптор
+обрезается \\
+AppleScript, \texttt{osascript} & управление приложениями macOS событиями Apple Events;
+первое обращение к приложению требует разрешения <<Автоматизация>> \\
+System Events (Accessibility) & чтение интерфейса процесса: заголовки и роли окон;
+атрибуты вроде \texttt{AXTitle} доступны только для чтения \\
+\texttt{webbrowser.open} & открывает URL в браузере по умолчанию на любой ОС \\
+\texttt{wave} & чтение и запись WAV: здесь синтез мелодии \\
+пробный запуск (\texttt{dry\_run}) & компонент возвращает точную команду и ничего не
+запускает \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Реализации по системам}
+
+\begin{table}[H]
+\caption{Восемь компонентов и их ветки по операционным системам}
+\label{tab:components}
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.2\textwidth}LL}
+\toprule
+Модуль & Windows (методичка) & macOS \\
+\midrule
+1 \texttt{excel} & \texttt{Dispatch("Excel.Application")}, \texttt{Visible = True},
+\texttt{Workbooks.Add()} & AppleScript: \texttt{make new workbook} в Microsoft Excel \\
+2 \texttt{browser} & \texttt{webbrowser.open(url)} & то же; параметр \texttt{app="Safari"}
+--- \texttt{open -a Safari url} \\
+3 \texttt{media\_player} & \texttt{wmplayer.exe /play файл}, иначе
+\texttt{os.startfile} & QuickTime Player: \texttt{open} и \texttt{play} \\
+4 \texttt{file\_size} & \texttt{os.path.getsize} & то же \\
+5 \texttt{notepad\_hello} & \texttt{notepad.exe}, \texttt{FindWindowW},
+\texttt{FindWindowExW("Edit")}, \texttt{WM\_SETTEXT} & TextEdit: новый документ с
+текстом Hello World \\
+6 \texttt{empty\_file} & \texttt{Path.touch} & то же \\
+7 \texttt{current\_dir} & \texttt{os.getcwd} & то же \\
+8 \texttt{notepad\_title} & \texttt{FindWindowW}, \texttt{SetWindowTextW} &
+AppleScript: \texttt{set name of window} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Для Linux написаны запасные варианты: \texttt{libreoffice -{}-calc}, vlc/mpv, gedit,
+\texttt{xdotool set\_window -{}-name}.
+
+\subsection{Смена заголовка окна на macOS}
+
+Способы проверялись на TextEdit (macOS 27.2.1); результат читался и средствами
+TextEdit, и через System Events (таблица~\ref{tab:title}).
+
+\begin{table}[H]
+\caption{Способы изменить заголовок окна TextEdit}
+\label{tab:title}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.38\textwidth}L}
+\toprule
+Способ & Результат \\
+\midrule
+\texttt{set name of window w to "T"} & работает: заголовок на экране и в System Events
+--- <<T>>, имя документа прежнее; полный аналог \texttt{SetWindowTextW} \\
+\texttt{set name of document d to "T"} & работает: переименовывает документ вместе с
+окном \\
+System Events: \texttt{set value of attribute "AXTitle"} & молча игнорируется: ошибки нет,
+заголовок не меняется (атрибут только для чтения) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Отличия от методических материалов}
+
+\begin{itemize}
+\item Методичка рассчитана на Windows. Ветка Windows написана и выводится как текст
+(\texttt{system="Windows"}), но не запускалась: проверка выполнена на macOS.
+\item В Windows~11 в Notepad нет дочернего окна класса \texttt{Edit}, его элемент
+управления --- \texttt{RichEditD2DPT}; поэтому \texttt{find\_edit} сначала ищет
+\texttt{Edit}, затем обходит потомков через \texttt{EnumChildWindows}.
+\item \texttt{FindWindowW} возвращает 0 для несуществующего окна; ветка macOS сначала
+проверяет \texttt{application "TextEdit" is running}, иначе \texttt{tell} запустил бы
+TextEdit.
+\item При холодном запуске TextEdit создаёт пустой документ, поэтому окно созданного
+документа ищется по условию \texttt{document of w is newDocument}, а не как первое.
+\item Проверка браузера выполняется на Safari; чтение вкладки Safari требует отдельного
+разрешения <<Автоматизация>>, оно не выдано, поэтому проверяется только запуск
+процесса. Браузер пользователя по умолчанию не затрагивается.
+\item Реальные запуски осторожны: сценарий запоминает, работало ли приложение, закрывает
+только свой документ без сохранения и завершает приложение, лишь если запустил его
+сам.
+\end{itemize}
+
+\section{Реализация}
+
+\subsection{Структура программы}
+
+\listingcaption{Структура лабораторной работы}{lst:tree}
+\begin{Verbatim}[fontsize=\scriptsize, frame=single, samepage=true]
+lab8/components/base.py            Component, Plan, Result: общий интерфейс
+lab8/components/<модуль>.py        excel, browser, media_player, file_size, notepad_hello,
+                                   empty_file, current_dir, notepad_title
+lab8/registry.py                   pkgutil + importlib: поиск и загрузка компонентов
+lab8/system.py                     ОС, osascript, проверка запущенного приложения
+lab8/winapi.py                     FindWindowW, FindWindowExW, WM_SETTEXT, SetWindowTextW
+lab8/melody.py                     музыкальный файл (wave)
+lab8/cases.py, runner.py, gui.py   сценарии, консоль и окно wxPython
+\end{Verbatim}
+
+\subsection{Общий интерфейс и реестр}
+
+Класс \texttt{Component} (листинг~\ref{lst:base}) задаёт метаданные и метод
+\texttt{run}. Потомок реализует \texttt{plan\_windows}, \texttt{plan\_mac},
+\texttt{plan\_linux} или \texttt{plan\_any}; \texttt{Plan} содержит точный текст
+команды и действие, поэтому пробный запуск выводит команду, а ветку Windows можно
+показать на любой системе.
+
+\begin{lstlisting}[style=python, caption={Интерфейс (lab8/components/base.py)}, label={lst:base}]
+def run(self, arg=None, *, dry_run=False, system=None, **options) -> Result:
+    plan = self.plan(arg, system or SYSTEM, **options)
+    if dry_run:
+        return Result(True, f"dry run: {plan.command}", plan.command, dry_run=True)
+    message, data = plan.action()
+    return Result(True, message, plan.command, data=data)
+\end{lstlisting}
+
+\begin{lstlisting}[style=python, caption={Динамическая загрузка (lab8/registry.py)}, label={lst:registry}]
+for module_info in pkgutil.iter_modules(components.__path__):
+    if module_info.name.startswith("_") or module_info.name == "base":
+        continue
+    module = importlib.import_module(f"{components.__name__}.{module_info.name}")
+    component = getattr(module, "COMPONENT", None)
+    if not isinstance(component, Component):
+        raise ComponentError(f"{module.__name__} does not expose COMPONENT")
+\end{lstlisting}
+
+\subsection{Ветка Windows}
+
+Excel запускается через COM; Notepad --- процессом, затем текст отправляется в
+дочерний элемент сообщением \texttt{WM\_SETTEXT}, а заголовок меняется
+\texttt{SetWindowTextW} (листинг~\ref{lst:win}). Модуль \texttt{win32com} импортируется
+внутри действия, поэтому пакет загружается и без pywin32.
+
+\begin{lstlisting}[style=python, caption={Windows: Excel и Notepad}, label={lst:win}]
+excel = win32com.client.Dispatch("Excel.Application")
+excel.Visible = True
+workbook = excel.Workbooks.Add()
+
+subprocess.Popen(["notepad.exe"])
+hwnd = winapi.wait_for_window("Notepad")         # FindWindowW("Notepad", None)
+edit = winapi.find_edit(hwnd)                    # FindWindowExW(hwnd, None, "Edit", None)
+winapi.set_edit_text(edit, "Hello World")        # SendMessageW(edit, WM_SETTEXT, 0, text)
+winapi.set_title(hwnd, "New title")              # SetWindowTextW(hwnd, title)
+\end{lstlisting}
+
+\subsection{Ветка macOS}
+
+Текст AppleScript передаётся в \texttt{osascript} через стандартный ввод, а параметры
+--- аргументами (\texttt{on run argv}), без экранирования кавычек
+(листинг~\ref{lst:mac}). Окно созданного документа находится условием
+\texttt{document of w is newDocument}, его номер возвращается компоненту и затем
+передаётся компоненту смены заголовка.
+
+\begin{lstlisting}[style=shell, caption={macOS: Hello World и смена заголовка}, label={lst:mac}]
+tell application "TextEdit"
+    activate
+    set newDocument to make new document with properties {text:(item 1 of argv)}
+    repeat with w in windows
+        try
+            if (document of w) is newDocument then return (id of w) as text
+        end try
+    end repeat
+end tell
+...
+set name of w to newTitle
+\end{lstlisting}
+
+\subsection{Музыкальный файл}
+
+Файл \texttt{artifacts/lab8/melody.wav} синтезируется модулем \texttt{wave}: 15 нот
+начала <<Оды к радости>>, 22050~Гц, 16 бит, моно, синус с 2-й и 3-й гармониками,
+нарастание 10~мс и спад 80~мс против щелчков. Длительность 4,8~с, размер 211\,696 байт
+= 44 байта заголовка + 105\,826 отсчётов $\times$ 2.
+
+\section{Результаты работы программы}
+
+На рисунке~\ref{fig:window} показано окно после выполнения всех сценариев (13 из 13):
+список компонентов, поле аргумента, кнопки <<Run>> и <<Dry run>>, журнал.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{../screenshots/lab8.png}
+\caption{Окно лабораторной работы}
+\label{fig:window}
+\end{figure}
+
+Команда \texttt{LAB8\_LAUNCH=1 python main.py -{}-lab 8} запускает реальные приложения;
+вывод приведён в листинге~\ref{lst:cli}, результаты по компонентам --- в
+таблице~\ref{tab:results}. Без переменной пять сценариев с запуском пропускаются.
+
+\lstinputlisting[style=plain, breaklines=true, caption={Вывод программы}, label={lst:cli}]{listings/cli_output.txt}
+
+\begin{table}[H]
+\caption{Результаты на macOS}
+\label{tab:results}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.27\textwidth}L}
+\toprule
+Компонент & Результат \\
+\midrule
+excel & Excel 16.115.3 открывает новую книгу \texttt{Book1}, имя прочитано из Excel \\
+browser & Safari открывает \texttt{https://example.com/} командой \texttt{open -a};
+сам адрес не прочитан (нет разрешения) \\
+media\_player & QuickTime Player открывает \texttt{melody.wav}, \texttt{playing} равно
+true \\
+file\_size & 211\,696 байт = 44 + 105\,826 $\times$ 2 \\
+notepad\_hello & документ TextEdit с текстом Hello World, текст прочитан обратно \\
+empty\_file & файл размером 0 байт; файл с содержимым не перезаписывается \\
+current\_dir & следует за \texttt{os.chdir} \\
+notepad\_title & заголовок окна изменён, виден и TextEdit, и System Events \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Автоматические тесты (\texttt{python -m unittest tests.test\_lab8}) состоят из 13
+проверок и проходят; с \texttt{LAB8\_LAUNCH=1} запуски приложений входят в тесты.
+
+\section{Ответы на контрольные вопросы}
+
+\textbf{1. Что делает модуль Python компонентом?} Единый интерфейс
+(\texttt{Component.run}), метаданные (имя, описание) и загрузка по имени через
+\texttt{importlib}, без ручного импорта модуля вызывающим кодом.
+
+\textbf{2. Как запустить Excel из Python в Windows?}
+\texttt{win32com.client.Dispatch("Excel.Application")}; \texttt{Visible = True}
+показывает окно, \texttt{Workbooks.Add()} создаёт книгу.
+
+\textbf{3. Как записать строку в окно Notepad?} Запустить \texttt{notepad.exe}, найти
+окно \texttt{FindWindowW("Notepad", None)}, его элемент ввода
+\texttt{FindWindowExW(hwnd, None, "Edit", None)} и отправить
+\texttt{SendMessageW(edit, WM\_SETTEXT, 0, text)}.
+
+\textbf{4. Как изменить заголовок окна?} \texttt{SetWindowTextW(hwnd, title)}; на macOS
+--- \texttt{set name of window} в AppleScript.
+
+\textbf{5. Зачем нужен пробный запуск?} Компонент возвращает команду, не выполняя её:
+тесты не открывают приложения, а ветка Windows видна на любой системе.
+
+\sectioncenter{Заключение}
+
+В ходе работы созданы восемь компонентов с единым интерфейсом, найденные и загруженные
+реестром через \texttt{importlib}. Компоненты работают на macOS: Excel, QuickTime
+Player, TextEdit и Safari запущены, результаты прочитаны обратно, сценарии закрывают
+только созданные ими объекты. Ветка Windows (COM, \texttt{FindWindowW},
+\texttt{WM\_SETTEXT}, \texttt{SetWindowTextW}) написана и проверена только как текст.
+
+Практический вывод: различие систем --- в способе добраться до окна: на Windows это
+класс окна и дескриптор, на macOS словарь сценариев приложения. Смена заголовка
+показывает границы возможного: AppleScript меняет заголовок, а доступность (System
+Events) его не меняет и не сообщает об ошибке. Для реальных запусков нужно правило:
+закрывать только открытое, завершать только запущенное.
+
+\sectioncenter{Список использованных источников}
+
+\begin{enumerate}
+\item Герман, О.~В. Задания лабораторной работы 8 по дисциплине <<Технологии
+компонентного программирования>> / О.~В.~Герман. --- Минск: БГУИР, 2026.
+\item importlib --- The implementation of import [Электронный ресурс]. --- Режим
+доступа: \url{https://docs.python.org/3/library/importlib.html}.
+\item FindWindowW function (winuser.h) [Электронный ресурс]. --- Режим доступа:
+\url{https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-findwindoww}.
+\item WM\_SETTEXT message [Электронный ресурс]. --- Режим доступа:
+\url{https://learn.microsoft.com/windows/win32/winmsg/wm-settext}.
+\item AppleScript Language Guide [Электронный ресурс]. --- Режим доступа:
+\url{https://developer.apple.com/library/archive/documentation/AppleScript/Conceptual/AppleScriptLangGuide/}.
+\item wave --- Read and write WAV files [Электронный ресурс]. --- Режим доступа:
+\url{https://docs.python.org/3/library/wave.html}.
+\end{enumerate}
+
+\end{document}

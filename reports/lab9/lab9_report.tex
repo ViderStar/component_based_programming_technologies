@@ -1,0 +1,378 @@
+\documentclass[14pt,a4paper]{extarticle}
+\input{../preamble}
+
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\begin{document}
+
+\makelabtitle{9}{Cython: статическая типизация, cdef/cpdef, ускорение уравнения теплопроводности}
+
+\tableofcontents
+
+\section{Цель работы}
+
+Освоить порядок работы с Cython (файлы \texttt{.pyx}, \texttt{setup.py},
+\texttt{cythonize}, \texttt{pyximport}) и измерить, что дают типы C: для вызова функции,
+для цикла с вызовом функции внутри (\texttt{cdef}/\texttt{cpdef}) и для цикла по массиву
+NumPy (типизированные memoryview). Найти узкое место программы профилировщиком
+\texttt{cProfile} и проверить результат аннотацией \texttt{cython -a}.
+
+\section{Теоретические сведения}
+
+\subsection{Cython и его инструменты}
+
+Cython "--- компилятор надмножества Python в C. Файл \texttt{.pyx} переводится в
+\texttt{.c}, затем компилятором C собирается расширение (\texttt{.so} на macOS и Linux,
+\texttt{.pyd} в Windows), которое \texttt{import} загружает как обычный модуль.
+Допустимый код Python допустим и в Cython; типы C добавляются сверху.
+Основные понятия приведены в таблице~\ref{tab:terms}.
+
+\begin{table}[H]
+\caption{Понятия Cython}
+\label{tab:terms}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.33\textwidth}L}
+\toprule
+Понятие & Смысл \\
+\midrule
+\texttt{cythonize} и \texttt{setup.py} & \texttt{cythonize} переводит \texttt{.pyx} в
+\texttt{.c}; \texttt{python setup.py build\_ext -{}-inplace} собирает модуль рядом с
+исходником \\
+\texttt{pyximport} & перехватчик импорта: \texttt{pyximport.install()} компилирует
+\texttt{.pyx} при первом \texttt{import}, без \texttt{setup.py} \\
+\texttt{cdef int x} & переменная типа C: без объекта Python, подсчёта ссылок и проверки
+типа в цикле \\
+\texttt{def f(int x)} & функция, вызываемая из Python, с параметром типа C: аргумент
+преобразуется при вызове (\texttt{float} отбрасывает дробь, большое целое даёт
+\texttt{OverflowError}, \texttt{str} "--- \texttt{TypeError}) \\
+\texttt{cdef f(...)} & функция C: быстрая, но из Python не видна \\
+\texttt{cpdef f(...)} & функция C и обёртка Python с тем же именем: из Cython вызывается
+как функция C, из Python "--- как обычная \\
+\texttt{noexcept} & функция \texttt{cdef} с результатом C не проверяет исключение Python
+после вызова (в Cython~3 проверка по умолчанию включена) \\
+\texttt{double[:, ::1]} & типизированный memoryview массива NumPy: доступ
+\texttt{u[i, j]} со скоростью C; \texttt{::1} "--- последняя ось непрерывна \\
+\texttt{boundscheck(False)} & индекс не проверяется на выход за границы; ошибка
+превращается в неопределённое поведение, а не в \texttt{IndexError} \\
+\texttt{wraparound(False)} & отрицательные индексы не обрабатываются \\
+\texttt{cdivision(True)} & деление как в C: без проверки нуля и правила знака Python \\
+\texttt{cython -a} & HTML-страница: строка тем жёлтее, чем больше в ней обращений к API
+Python (оценка 0 "--- чистый C) \\
+\texttt{cProfile} & детерминированный профилировщик стандартной библиотеки \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Уравнение теплопроводности}
+
+Явная схема на сетке с параметрами $a = 0{,}5$, $dx = dy = 0{,}01$ и шагом по времени
+$dt = \dfrac{dx^2 dy^2}{2a\,(dx^2 + dy^2)} = 5\cdot10^{-5}$ (при этом $a\,dt/dx^2 = 0{,}25$,
+схема устойчива):
+\begin{equation}
+u^{n+1}_{i,j} = u^{n}_{i,j} + a\,dt\left(
+\frac{u^{n}_{i+1,j} - 2u^{n}_{i,j} + u^{n}_{i-1,j}}{dx^2} +
+\frac{u^{n}_{i,j+1} - 2u^{n}_{i,j} + u^{n}_{i,j-1}}{dy^2}\right).
+\end{equation}
+
+\subsection{Отличия от методических материалов}
+
+\begin{itemize}
+\item Файлы \texttt{heat\_equation\_simple.py} и \texttt{bottle.dat} в задании не
+приложены (они из курса CSC <<Python in HPC>>). Скрипт воссоздан с теми же функциями
+\texttt{evolve}, \texttt{iterate}, \texttt{init\_fields}, \texttt{main} и параметрами
+(200 шагов); \texttt{bottle.dat} \textbf{заменён}: поле $200 \times 200$ с областью в
+форме бутылки со значением 100 на фоне 0 создаёт \texttt{heat.make\_bottle()} и читает
+\texttt{np.loadtxt}. Времена получены на этой замене, а не на исходном файле. Вместо
+matplotlib (его нет в зависимостях) картинки пишет Pillow.
+\item Вместо \texttt{def addition(int x, int y)} использована
+\texttt{cpdef int addition(int x, int y)}: у функции \texttt{def} нельзя объявить тип
+результата C.
+\item <<$\approx 0{,}666667$>> в методичке округлено: левая сумма равна $0{,}666665$ и
+меньше $2/3$ ровно на $2/N$.
+\item В Cython 3.3.2 функция \texttt{cdef} с результатом C проверяет исключение после
+каждого вызова, поэтому \texttt{f} объявлена \texttt{noexcept}; в \texttt{setup.py}
+передан флаг \texttt{-O3}.
+\item Расширения собираются как \texttt{lab9.<имя>} из корня проекта; файлы \texttt{.c},
+\texttt{.html} и \texttt{.o} попадают в \texttt{artifacts/lab9/}, в \texttt{lab9/}
+остаются только \texttt{.so} (в \texttt{.gitignore}).
+\end{itemize}
+
+\section{Реализация}
+
+\subsection{Структура программы}
+
+\listingcaption{Структура лабораторной работы}{lst:tree}
+\begin{Verbatim}[fontsize=\scriptsize, frame=single, samepage=true]
+lab9/cython_addition.pyx         сложение без типов (чистый Python)
+lab9/cython_addition_typed.pyx   сложение с int и double, цикл total внутри Cython
+lab9/integrate.py                integrate_f на чистом Python (базовая линия)
+lab9/integrate_cy.pyx            четыре шага: без типов, типы + def f, cdef f, cpdef f
+lab9/heat.py                     evolve, iterate, init_fields, main; замена bottle.dat
+lab9/heat_cy.pyx                 evolve на double[:, ::1], evolve_checked
+lab9/hello_pyx.pyx               пример для pyximport
+lab9/setup.py, build.py          сборка (cythonize) и ensure_built()
+lab9/cases.py, runner.py, gui.py сценарии, консоль и окно wxPython
+\end{Verbatim}
+
+\subsection{Сложение: без типов и с типами}
+
+Исходник Cython без изменений (листинг~\ref{lst:add}) и сборка (листинг~\ref{lst:setup}).
+
+\begin{lstlisting}[style=python, caption={cython\_addition.pyx и cython\_addition\_typed.pyx}, label={lst:add}]
+def addition(x, y):                        # cython_addition.pyx
+    return x + y
+
+cpdef int addition(int x, int y):          # cython_addition_typed.pyx
+    return x + y
+
+cpdef double addition_double(double x, double y):
+    return x + y
+\end{lstlisting}
+
+\begin{lstlisting}[style=python, caption={setup.py}, label={lst:setup}]
+extensions = [
+    Extension(f"lab9.{name}", [f"lab9/{name}.pyx"], extra_compile_args=["-O3"])
+    for name in NAMES
+]
+setup(name="lab9", packages=["lab9"],
+      ext_modules=cythonize(extensions, annotate=True,
+                            compiler_directives={"language_level": "3"},
+                            build_dir="artifacts/lab9/c"))
+# python lab9/setup.py build_ext --inplace
+\end{lstlisting}
+
+\subsection{Интегрирование: cdef и cpdef}
+
+Базовая линия "--- сумма левых прямоугольников $\sum f(a + i\,dx)\,dx$. В
+листинге~\ref{lst:integrate} показаны версии с \texttt{cdef} и \texttt{cpdef}; версия с
+типами и функцией \texttt{def f} отличается только вызовом \texttt{f\_def}.
+
+\begin{lstlisting}[style=python, caption={integrate\_cy.pyx}, label={lst:integrate}]
+cdef double f_cdef(double x) noexcept:     # not visible from Python
+    return x**2 - x
+
+cpdef double f_cpdef(double x) noexcept:   # C function + Python wrapper
+    return x**2 - x
+
+def integrate_cdef(double a, double b, int N):
+    cdef double s = 0.0
+    cdef double dx = (b - a) / N
+    cdef int i
+    for i in range(N):
+        s += f_cdef(a + i * dx)
+    return s * dx
+\end{lstlisting}
+
+\subsection{Уравнение теплопроводности}
+
+Профилировщик (листинг~\ref{lst:profile} в разделе~4) показывает, что почти всё время
+занимает \texttt{evolve}. Функция переносится в \texttt{heat\_cy.pyx}
+(листинг~\ref{lst:evolve}): массивы NumPy приходят как memoryview \texttt{double[:, ::1]},
+индексы остаются в границах $1..n-2$ по построению, поэтому проверки отключены.
+
+\begin{lstlisting}[style=python, caption={heat\_cy.pyx}, label={lst:evolve}]
+@cython.boundscheck(False)
+@cython.wraparound(False)
+@cython.cdivision(True)
+def evolve(double[:, ::1] u, double[:, ::1] u_previous,
+           double a, double dt, double dx2, double dy2):
+    cdef Py_ssize_t n = u.shape[0]
+    cdef Py_ssize_t m = u.shape[1]
+    cdef Py_ssize_t i, j
+    for i in range(1, n - 1):
+        for j in range(1, m - 1):
+            u[i, j] = u_previous[i, j] + a * dt * (
+                (u_previous[i + 1, j] - 2 * u_previous[i, j] + u_previous[i - 1, j]) / dx2
+                + (u_previous[i, j + 1] - 2 * u_previous[i, j] + u_previous[i, j - 1]) / dy2)
+    u_previous[:, :] = u
+\end{lstlisting}
+
+Функция \texttt{evolve\_checked} "--- тот же код с директивами по умолчанию, для сравнения.
+Для \texttt{pyximport} файл \texttt{hello\_pyx.pyx} не входит в \texttt{setup.py}: его
+компилирует импорт.
+
+\section{Результаты работы программы}
+
+Машина: Apple M4 Pro, macOS, Python 3.12.13, NumPy 2.5.4, Cython 3.3.2, Apple clang 21.0.0.
+Команда \texttt{python main.py -{}-lab 9} выполняет сценарии без окна; вывод приведён в
+листинге~\ref{lst:cli}.
+
+\lstinputlisting[style=plain, breaklines=true, caption={Вывод программы}, label={lst:cli}]{listings/cli_output.txt}
+
+\subsection{Сложение}
+
+Нетипизированная функция ведёт себя как в Python (числа, строки, списки,
+\texttt{TypeError} для \texttt{None + 1}) и стоит столько же: 21 против 23~нс на вызов из
+цикла Python "--- вызов и упаковка результата дороже сложения. С \texttt{int} аргументы
+"--- целые C (таблица~\ref{tab:add}). Вызов \texttt{cpdef}-функции внутри Cython "--- вызов
+C: 0,62~нс.
+
+\begin{table}[H]
+\caption{Сложение с разными типами}
+\label{tab:add}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.2\textwidth}LLL}
+\toprule
+Вызов & без типов & \texttt{int x, int y} & \texttt{double x, double y} \\
+\midrule
+\texttt{(2, 3)} & 5 & 5 & 5.0 \\
+\texttt{(1.5, 2.5)} & 4.0 & 3 (дробь отброшена) & 4.0 \\
+\texttt{(2**31-1, 1)} & 2147483648 & $-2147483648$ (переполнение C) & 2147483648.0 \\
+\texttt{(2**31, 0)} & 2147483648 & \texttt{OverflowError} & 2147483648.0 \\
+\texttt{('a', 'b')} & \texttt{'ab'} & \texttt{TypeError} & \texttt{TypeError} \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Интегрирование}
+
+Время для $N = 10^6$ прямоугольников на $[0, 2]$ (лучшее из пяти запусков, для Python "---
+из трёх) приведено в таблице~\ref{tab:integrate}. Типы без устранения вызова Python-функции
+дают 1,3 раза; \texttt{cdef f} и \texttt{cpdef f} "--- 98 раз, $10^8$ точек считаются за
+53~мс. Функция \texttt{f\_cdef} из Python недоступна
+(\texttt{AttributeError: module 'lab9.integrate\_cy' has no attribute 'f\_cdef'}), а
+\texttt{f\_cpdef(1.5) = 0.75} вызывается за 20~нс (Python-функция "--- 43~нс) и внутри
+цикла Cython стоит столько же, сколько \texttt{cdef} (0,53~нс на точку).
+
+\begin{table}[H]
+\caption{Время интегрирования, $N = 10^6$}
+\label{tab:integrate}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.55\textwidth}LL}
+\toprule
+Версия & Время & Быстрее Python \\
+\midrule
+Python \texttt{integrate\_f} & 51,9~мс & 1 \\
+Cython, тот же код без типов & 45,9~мс & 1,1 \\
+Cython, типы в цикле, \texttt{f} "--- \texttt{def} & 38,7~мс & 1,3 \\
+Cython, \texttt{cdef f} & 0,529~мс & 98 \\
+Cython, \texttt{cpdef f} & 0,529~мс & 98 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Уравнение теплопроводности}
+
+Профиль чистого Python-скрипта (200 шагов, \texttt{python -m cProfile -s cumtime -m
+lab9.heat}) приведён в листинге~\ref{lst:profile}: \texttt{evolve} занимает 4,67~с из
+4,81~с (97\,\%), 200 вызовов по 23~мс; чтение \texttt{bottle.dat} и рисование "--- менее
+1\,\%.
+
+\lstinputlisting[style=plain, breaklines=true, caption={Профиль heat.py (cProfile)}, label={lst:profile}]{listings/profile.txt}
+
+После переноса в Cython (таблица~\ref{tab:heat}) 200 шагов выполняются за 4,2~мс вместо
+4,8~с. Целевой показатель методички "--- с 20~с до менее 0,1~с "--- достигнут по
+абсолютному времени и по отношению; исходные 20~с на этой машине не воспроизводятся: она
+быстрее, а поле "--- замена. Директивы здесь почти ничего не меняют (4,2 против 4,3~мс):
+скорость даёт тип C и скомпилированный цикл. Максимальное расхождение с Python
+$1{,}3\cdot10^{-13}$ "--- ошибка округления (вероятно, компилятор объединяет умножение и
+сложение; не проверялось); версия на срезах NumPy совпадает с Python точно. Страница
+\texttt{cython -a} (\texttt{artifacts/lab9/c/lab9/heat\_cy.html}) показывает оценку 0 для
+всех строк цикла \texttt{evolve} и до 11 для \texttt{evolve\_checked}.
+
+\begin{table}[H]
+\caption{Время 200 шагов, поле $200 \times 200$}
+\label{tab:heat}
+\centering
+\small
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{0.42\textwidth}LLL}
+\toprule
+\texttt{evolve} & Время & Быстрее Python & $\max|\Delta|$ от Python \\
+\midrule
+Python, циклы & 4776~мс & 1 & 0 \\
+Cython, \texttt{double[:, ::1]}, без проверок & 4,2~мс & 1148 & $1{,}3\cdot10^{-13}$ \\
+Cython, директивы по умолчанию & 4,3~мс & 1110 & $1{,}3\cdot10^{-13}$ \\
+NumPy, срезы & 23,5~мс & 203 & 0 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.42\textwidth]{heat_000.png}\hfill
+\includegraphics[width=0.42\textwidth]{heat_200.png}
+\caption{Поле до и после 200 шагов (Cython); цвет "--- температура от 0 до 100}
+\label{fig:heat}
+\end{figure}
+
+\subsection{pyximport}
+
+Команда \texttt{import pyximport; pyximport.install(...); from lab9 import hello\_pyx}
+скомпилировала и импортировала \texttt{hello\_pyx.pyx} за 1,0~с (при следующем запуске
+используется кэш).
+
+\subsection{Окно программы}
+
+Окно (рисунок~\ref{fig:window}) содержит три вкладки: сложение в четырёх версиях с
+замером, интеграл для выбранного $N$, поле до и после в Python и Cython; справа "--- 11
+сценариев, все выполнены.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{../screenshots/lab9.png}
+\caption{Окно лабораторной работы: вкладка уравнения теплопроводности}
+\label{fig:window}
+\end{figure}
+
+Автоматические тесты (\texttt{python -m unittest tests.test\_lab9}) повторяют проверки на
+малых данных: 12 тестов, все проходят (4,7~с с первой сборкой).
+
+\section{Ответы на контрольные вопросы}
+
+\textbf{1. Что делает Cython и зачем \texttt{setup.py}?} Переводит \texttt{.pyx} в C;
+\texttt{cythonize} выполняет перевод, \texttt{build\_ext -{}-inplace} собирает из C
+расширение \texttt{.so}, которое загружает \texttt{import}.
+
+\textbf{2. Что меняют типы C в \texttt{addition}?} Аргументы становятся целыми C: дробь
+отбрасывается, большое целое даёт \texttt{OverflowError}, строка "--- \texttt{TypeError},
+сумма переполняется на $2^{31}$. Из Python скорость та же (20~нс), из Cython "--- вызов C.
+
+\textbf{3. Чем различаются \texttt{def}, \texttt{cdef}, \texttt{cpdef}?} \texttt{def} "---
+функция Python; \texttt{cdef} "--- функция C, невидимая из Python; \texttt{cpdef} "--- функция
+C с обёрткой Python. \texttt{cdef}, если вызывает только Cython; \texttt{cpdef}, если
+нужен и вызов из Python.
+
+\textbf{4. Почему типизированный цикл с Python-функцией медленный?} На каждой точке
+\texttt{double} упаковывается, вызывается функция Python, результат распаковывается: 1,3
+раза против 98 с \texttt{cdef f}.
+
+\textbf{5. Что отключают \texttt{boundscheck(False)} и \texttt{wraparound(False)}?}
+Проверку выхода индекса за границы и обработку отрицательных индексов; неверный индекс
+даёт неопределённое поведение вместо \texttt{IndexError}.
+
+\textbf{6. Как найти, что оптимизировать?} \texttt{cProfile} показывает функцию
+(\texttt{evolve}, 97\,\%), \texttt{cython -a} "--- строки, которые ещё обращаются к Python.
+
+\sectioncenter{Заключение}
+
+В ходе лабораторной работы изучены сборка расширений Cython (\texttt{setup.py},
+\texttt{cythonize}, \texttt{pyximport}), статическая типизация, \texttt{cdef}/\texttt{cpdef}
+и типизированные memoryview. Простая компиляция кода без типов даёт около 10\,\%, цикл с
+типами и функцией Python "--- 1,3 раза. Основной выигрыш даёт устранение объектов и вызовов
+Python из горячего цикла: \texttt{cdef}/\texttt{cpdef} ускорили интегрирование в 98 раз, а
+типизированные memoryview "--- уравнение теплопроводности в 1148 раз (4,8~с $\to$ 4,2~мс при
+расхождении с Python $1{,}3\cdot10^{-13}$). Профиль указал функцию (\texttt{evolve}, 97\,\%),
+аннотация подтвердила, что цикл не обращается к Python. Типы C меняют и семантику
+(\texttt{int} отбрасывает дробь и переполняется на $2^{31}$), поэтому применять их стоит
+там, где диапазон данных известен. Векторизованный NumPy в 203 раза быстрее циклов Python
+без компилятора, но в 5,6 раза медленнее цикла Cython.
+
+\sectioncenter{Список использованных источников}
+
+\begin{enumerate}
+\item Герман, О.~В. Лабораторная работа Cython: методические указания по дисциплине
+<<Технологии компонентного программирования>> / О.~В.~Герман. --- Минск: БГУИР, 2026.
+\item Cython Documentation [Электронный ресурс]. --- Режим доступа:
+\url{https://cython.readthedocs.io/}.
+\item Typed Memoryviews [Электронный ресурс]. --- Режим доступа:
+\url{https://cython.readthedocs.io/en/latest/src/userguide/memoryviews.html}.
+\item Python in High Performance Computing [Электронный ресурс]. --- CSC "--- IT Center for
+Science. --- Режим доступа: \url{https://github.com/csc-training/hpc-python}.
+\item The Python Profilers [Электронный ресурс]. --- Режим доступа:
+\url{https://docs.python.org/3/library/profile.html}.
+\end{enumerate}
+
+\end{document}

@@ -193,9 +193,93 @@ def shoot_lab6() -> None:
     cases.stop_server()
 
 
+def shoot_lab7() -> None:
+    """Python ⇄ C# window: all cases, a flower through the model in both languages; then C# hosting Python."""
+    from lab7 import dotnet, iris
+    from lab7.gui import PRESETS, Lab7Frame
+
+    frame = Lab7Frame()
+    frame.Show()
+    for index in range(len(frame.cases._cases)):
+        frame.cases.run_index(index)
+    flower = list(PRESETS["Versicolor"])
+    frame.iris.set_flower(flower)
+    frame.iris.show((flower, iris.predict_logits([flower])[0], dotnet.run_json("IrisOnnxInference", *map(str, flower))))
+    shoot(frame, "lab7.png")
+    frame.notebook.SetSelection(1)
+    stdout = dotnet.run("PythonHost", env=dotnet.python_environment()).stdout
+    frame.bridges.output.SetValue("C# → Python: Python.NET and Process (PythonHost.dll)\n\n" + stdout)
+    shoot(frame, "lab7_bridge.png")
+    frame.Close()
+
+
+def shoot_lab8() -> None:
+    """Components window: the component list, a log of real runs, all cases (launching ones only with LAB8_LAUNCH=1)."""
+    from lab8 import registry
+    from lab8.gui import Lab8Frame
+    from ui.theme import append_log
+
+    frame = Lab8Frame()
+    frame.Show()
+    log = frame.components.log
+    for name, arg, dry in (("browser", None, True), ("notepad_title", "Lab 8: new title", True), ("current_dir", None, False), ("file_size", None, False), ("empty_file", None, False)):
+        append_log(log, f"> {name}({arg!r}{', dry_run=True' if dry else ''})")
+        try:
+            append_log(log, "  " + registry.get(name).run(arg, dry_run=dry).message.replace("\n", "\n  "))
+        except Exception as exc:
+            append_log(log, f"  error: {exc}")
+    for index in range(len(frame.cases._cases)):
+        frame.cases.run_index(index)
+        settle(200)
+    shoot(frame, "lab8.png")
+    frame.Close()
+
+
+def shoot_lab9() -> None:
+    """Cython window: all cases, heat tab with the Python and Cython fields; then the integral and addition tabs."""
+    from lab9 import cases
+    from lab9.gui import IntegratePanel, Lab9Frame
+
+    frame = Lab9Frame()
+    frame.Show()
+    for index in range(len(frame.cases._cases)):
+        frame.cases.run_index(index)
+    frame.heat.show((200, cases.heat_runs()))
+    frame.integral.show(IntegratePanel.measure(0.0, 2.0, 10**6))
+    frame.addition.x.SetValue("2")
+    frame.addition.y.SetValue("3")
+    frame.addition.add()
+    frame.addition.show_times(frame.addition.measure(2, 3))
+    frame.notebook.SetSelection(2)
+    shoot(frame, "lab9.png")
+    frame.notebook.SetSelection(1)
+    shoot(frame, "lab9_integral.png")
+    frame.notebook.SetSelection(0)
+    shoot(frame, "lab9_addition.png")
+    frame.Close()
+
+
+def shoot_lab10() -> None:
+    """zope.interface window: all cases, then four sends through the registry (the unknown object is refused)."""
+    from lab10.gui import Lab10Frame
+
+    frame = Lab10Frame()
+    frame.Show()
+    for index in range(len(frame.cases._cases)):
+        frame.cases.run_index(index)
+    panel = frame.send_panel
+    for choice in (3, 2, 1, 0):  # object(), email, send_text, SMS
+        panel.service.SetSelection(choice)
+        panel._on_service(None)
+        panel.send()
+    shoot(frame, "lab10.png")
+    frame.Close()
+
+
 def main() -> None:
     SHOTS.mkdir(parents=True, exist_ok=True)
     app = wx.App(False)
+    app.SetAppearance(wx.App.Appearance.Light)  # dark mode hides StaticText on white panels
     wanted = set(sys.argv[1:]) or {"launcher", "lab1", "lab2"}
     if "launcher" in wanted:
         shoot_launcher()
@@ -209,6 +293,14 @@ def main() -> None:
         shoot_lab5()
     if "lab6" in wanted:
         shoot_lab6()
+    if "lab7" in wanted:
+        shoot_lab7()
+    if "lab8" in wanted:
+        shoot_lab8()
+    if "lab9" in wanted:
+        shoot_lab9()
+    if "lab10" in wanted:
+        shoot_lab10()
 
 
 if __name__ == "__main__":

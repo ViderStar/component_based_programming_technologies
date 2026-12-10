@@ -14,6 +14,10 @@ from lab3.runner import run_lab3
 from lab4.runner import run_lab4
 from lab5.runner import run_lab5
 from lab6.runner import run_lab6
+from lab7.runner import run_lab7
+from lab8.runner import run_lab8
+from lab9.runner import run_lab9
+from lab10.runner import run_lab10
 
 EXTRAS = {"rpc": run_rpc, "wxui": run_wxui, "reflection": run_reflection}
 
@@ -51,6 +55,22 @@ def _frame(lab: str, extra: str | None):
         from lab6.gui import Lab6Frame
 
         return Lab6Frame
+    if lab == "7":
+        from lab7.gui import Lab7Frame
+
+        return Lab7Frame
+    if lab == "8":
+        from lab8.gui import Lab8Frame
+
+        return Lab8Frame
+    if lab == "9":
+        from lab9.gui import Lab9Frame
+
+        return Lab9Frame
+    if lab == "10":
+        from lab10.gui import Lab10Frame
+
+        return Lab10Frame
     from lab1.gui import Lab1Frame
 
     return Lab1Frame
@@ -63,7 +83,7 @@ def main() -> None:
     parser.add_argument("--gui", action="store_true", help="Open the wxPython window instead of the CLI run.")
     parser.add_argument(
         "--lab",
-        choices=("1", "2", "3", "4", "5", "6"),
+        choices=("1", "2", "3", "4", "5", "6", "7", "8", "9", "10"),
         help="Lab number for the CLI run.",
     )
     parser.add_argument(
@@ -88,6 +108,10 @@ def main() -> None:
         run_lab4()
         run_lab5()
         run_lab6()
+        run_lab7()
+        run_lab8()
+        run_lab9()
+        run_lab10()
         return
 
     if args.lab is None and args.extra is None:
@@ -116,6 +140,14 @@ def main() -> None:
         run_lab5()
     elif args.lab == "6":
         run_lab6()
+    elif args.lab == "7":
+        run_lab7()
+    elif args.lab == "8":
+        run_lab8()
+    elif args.lab == "9":
+        run_lab9()
+    elif args.lab == "10":
+        run_lab10()
     else:
         run_lab1()
 
